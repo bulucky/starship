@@ -14,10 +14,10 @@ purple = '#c6a0f6'
 clock = '#f5bde6'
 yellow = '#eed49f'
 
-# Shell 初始化时运行一次 starship module os，颜色和间距仍交给 Starship。
+# Shell 初始化时运行一次 starship module os，颜色和间距仍交给 Starship
 [env_var.os_icon]
 variable = 'STARSHIP_OS_ICON'
-# 本机单独启动的 Ubuntu Bash 只加载 TOML。加载 shell 适配器时以自动识别结果为准。
+# 单独启动的 Ubuntu Bash 只加载 TOML。加载 shell 适配器时以自动识别结果为准
 default = ''
 format = '[$env_value]($style) '
 style = 'bold green'
