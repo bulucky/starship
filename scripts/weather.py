@@ -5,12 +5,13 @@
 """Cached Open-Meteo weather; prompt stdout is #rrggbb<TAB>hex codepoint.
 
 prompt never waits for HTTP. It schedules a detached worker when necessary.
+With --with-expiry, a reusable result also includes its Unix deadline and
+the location cache key (or "rest" when independent of the weather).
 refresh is an explicit, synchronous diagnostic/setup command; it stays quiet.
 """
 
 from __future__ import annotations
 
-import argparse
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -19,12 +20,8 @@ import math
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
-import tempfile
 import time
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,6 +232,8 @@ def read_json(path):
 
 
 def write_json(path, value):
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -356,6 +355,35 @@ def display(config, data, now):
     return color + "\t" + f'{icon_for(config, kind, data["fetched_at"]):x}'
 
 
+def with_expiry(output, config, data, now, data_path):
+    """Give the shell an exclusive deadline only while polling can be skipped."""
+    if not output:
+        return output
+    start = int(now)
+    if is_rest(config, now):
+        # Rest boundaries are whole local minutes. Check real instants so a
+        # clock change in the configured zone cannot extend the rest period.
+        until = start - start % 60 + 60
+        while until < start + 86400 and is_rest(config, until):
+            until += 60
+        return f"{output}\t{until}\trest"
+
+    # Stale data, including a pending refresh or retry, must keep polling.
+    # Round down so even fractional refresh times cannot be missed.
+    until = min(start + 900, int(float(data["fetched_at"]) + config["refresh_seconds"]))
+    if until <= start:
+        return output
+    color = output.split("\t", 1)[0]
+    temperature = float(data["current"]["temperature_2m"])
+    # color_at uses whole seconds and rounds twice. Check those exact samples
+    # rather than assuming monotonicity through a stop or the overnight fade.
+    for second in range(start + 1, until):
+        if is_rest(config, second) or color_at(config, second, temperature) != color:
+            until = second
+            break
+    return f"{output}\t{until}\t{data_path.stem}"
+
+
 def acquire_lock(lock, now):
     lock.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -380,6 +408,9 @@ def release_lock(lock):
 
 
 def refresh(config, locations):
+    from urllib.parse import urlencode
+    from urllib.request import Request, urlopen
+
     query = urlencode({
         "latitude": config["latitude"], "longitude": config["longitude"],
         "current": "weather_code,is_day,temperature_2m", "timezone": "auto",
@@ -398,6 +429,8 @@ def refresh(config, locations):
 
 
 def spawn_worker():
+    import subprocess
+
     arguments = [sys.executable, str(Path(__file__).resolve()), "worker"]
     options = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
                "stderr": subprocess.DEVNULL, "cwd": str(ROOT)}
@@ -408,17 +441,19 @@ def spawn_worker():
     subprocess.Popen(arguments, **options)
 
 
-def prompt(config, locations, now):
+def prompt(config, locations, now, *, include_expiry=False):
     # Rest is independent of weather availability; resume refresh on waking.
-    if is_rest(config, now):
-        return display(config, {}, now)
-    data = read_json(locations["data"])
+    resting = is_rest(config, now)
+    data = {} if resting else read_json(locations["data"])
     output = display(config, data, now)
+    if include_expiry:
+        output = with_expiry(output, config, data, now, locations["data"])
+    if resting or age(data, "fetched_at", now) < config["refresh_seconds"]:
+        return output
     attempt = read_json(locations["attempt"])
     locked = False
     try:
-        if (age(data, "fetched_at", now) >= config["refresh_seconds"]
-                and age(attempt, "at", now) >= config["retry_seconds"]):
+        if age(attempt, "at", now) >= config["retry_seconds"]:
             locked = acquire_lock(locations["lock"], now)
         if locked:
             write_json(locations["attempt"], {"at": now})
@@ -475,18 +510,32 @@ def preview(config, options):
             print(f'{kind:14} {samples}')
 
 
-def main(argv=None):
+def parse_args(argv):
+    import argparse
+
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="mode")
-    for mode_name in ("prompt", "refresh", "worker"):
+    commands.add_parser("prompt").add_argument("--with-expiry", action="store_true")
+    for mode_name in ("refresh", "worker"):
         commands.add_parser(mode_name)
     preview_parser = commands.add_parser("preview", help="offline color and icon samples")
     preview_parser.add_argument("--time", help="simulate an HH:MM in the configured timezone")
     preview_parser.add_argument("--temperature", type=float, default=22)
     preview_parser.add_argument("--condition", choices=tuple(DEFAULT_ICONS))
     preview_parser.add_argument("--seed", type=int, default=0, help="change the candidate selection")
-    options = parser.parse_args(argv)
-    mode = options.mode or "prompt"
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = sys.argv[1:] if argv is None else list(argv)
+    # The shell invokes exactly these forms on the latency-sensitive path.
+    if not args or args == ["prompt"] or args == ["prompt", "--with-expiry"]:
+        mode = "prompt"
+        include_expiry = len(args) == 2
+    else:
+        options = parse_args(args)
+        mode = options.mode or "prompt"
+        include_expiry = getattr(options, "with_expiry", False)
     locations = None
     locked = False
     try:
@@ -500,7 +549,7 @@ def main(argv=None):
         locations = paths(config)
         now = time.time()
         if mode == "prompt":
-            output = prompt(config, locations, now)
+            output = prompt(config, locations, now, include_expiry=include_expiry)
             if output:
                 sys.stdout.reconfigure(encoding="utf-8")
                 print(output)
