@@ -32,6 +32,21 @@ if ($starshipCommand) {
     $env:STARSHIP_OS_ICON = Invoke-StarshipHelper $starshipCommand.Source 'module os'
 }
 
+# Read only the activated environment. Missing or unreadable metadata is gray.
+function Update-StarshipPythonEnv {
+    $env:STARSHIP_PY_UV = $null
+    $env:STARSHIP_PY_OTHER = $null
+    if (-not $env:VIRTUAL_ENV) { return }
+
+    $config = [IO.Path]::Combine($env:VIRTUAL_ENV, 'pyvenv.cfg')
+    if ([IO.File]::Exists($config) -and
+        (Select-String -LiteralPath $config -Pattern '^\s*uv\s*=\s*[0-9]' -CaseSensitive -Quiet -ErrorAction Ignore)) {
+        $env:STARSHIP_PY_UV = '1'
+    } else {
+        $env:STARSHIP_PY_OTHER = '1'
+    }
+}
+
 # Clear legacy values when reloading a session after upgrading.
 foreach ($name in @('BLUE', 'GREEN', 'YELLOW', 'PINK')) {
     Remove-Item -LiteralPath "Env:STARSHIP_WEATHER_$name" -ErrorAction Ignore
@@ -150,6 +165,7 @@ function global:Invoke-Starship-PreCommand {
         if ($script:StarshipWeatherPreviousPreCommand) {
             & $script:StarshipWeatherPreviousPreCommand
         }
+        Update-StarshipPythonEnv
         Update-StarshipWeather
     } catch {
         # Keep the prompt usable if uv or a local configuration is unavailable.

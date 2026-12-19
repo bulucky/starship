@@ -4,6 +4,24 @@ if command -v starship >/dev/null 2>&1; then
         starship module os 2>/dev/null)" && export STARSHIP_OS_ICON
 fi
 
+# Detect the active environment on every prompt, independent of weather polling.
+_starship_update_python_env() {
+    unset STARSHIP_PY_UV STARSHIP_PY_OTHER
+    [[ -n "${VIRTUAL_ENV:-}" ]] || return 0
+
+    local cfg="$VIRTUAL_ENV/pyvenv.cfg" line
+    local uv_marker='^[[:space:]]*uv[[:space:]]*=[[:space:]]*[0-9]'
+    if [[ -f "$cfg" && -r "$cfg" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            if [[ "$line" =~ $uv_marker ]]; then
+                export STARSHIP_PY_UV=1
+                return 0
+            fi
+        done 2>/dev/null < "$cfg"
+    fi
+    export STARSHIP_PY_OTHER=1
+}
+
 _starship_weather_clear() {
     unset STARSHIP_WEATHER _STARSHIP_WEATHER_UNTIL _STARSHIP_WEATHER_INPUTS
     unset _STARSHIP_WEATHER_KEY _STARSHIP_WEATHER_FROM
@@ -148,6 +166,7 @@ _starship_weather_update() {
 if [ -n "${ZSH_VERSION:-}" ]; then
     _starship_weather_zsh_precmd() {
         local _sw_status=$?
+        _starship_update_python_env
         _starship_weather_update
         return "$_sw_status"
     }
@@ -155,6 +174,8 @@ if [ -n "${ZSH_VERSION:-}" ]; then
     add-zsh-hook -d precmd _starship_weather_zsh_precmd 2>/dev/null
     add-zsh-hook precmd _starship_weather_zsh_precmd
 elif [ -n "${BASH_VERSION:-}" ]; then
+    # Do not let activate prepend a second environment indicator to PS1.
+    VIRTUAL_ENV_DISABLE_PROMPT=1
     if [ "${starship_precmd_user_func:-}" != '_starship_weather_bash_precmd' ]; then
         _STARSHIP_WEATHER_PREVIOUS_BASH_PRECMD="${starship_precmd_user_func:-}"
     fi
@@ -164,6 +185,7 @@ elif [ -n "${BASH_VERSION:-}" ]; then
             declare -F "$_STARSHIP_WEATHER_PREVIOUS_BASH_PRECMD" >/dev/null; then
             "$_STARSHIP_WEATHER_PREVIOUS_BASH_PRECMD"
         fi
+        _starship_update_python_env
         _starship_weather_update
         return "$_sw_status"
     }

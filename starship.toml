@@ -1,7 +1,7 @@
 "$schema" = 'https://starship.rs/config-schema.json'
 
-# 两行布局：系统、目录、Git 在左，时间在第一行右侧
-format = '${env_var.os_icon}$directory$git_branch$git_commit$git_state$git_status$fill${env_var.weather}$time$line_break$character'
+# 第一行左侧为系统、目录、Git 和激活的 Python 环境，右侧为天气和时间
+format = '${env_var.os_icon}$directory$git_branch$git_commit$git_state$git_status${env_var.py_uv}${env_var.py_other}$fill${env_var.weather}$time$line_break$character'
 palette = 'soft_pastel'
 add_newline = true
 
@@ -13,6 +13,7 @@ green = '#a6da95'
 purple = '#c6a0f6'
 clock = '#f5bde6'
 yellow = '#eed49f'
+gray = '#a5adcb'
 
 # Shell 初始化时运行一次 starship module os，颜色和间距仍交给 Starship
 [env_var.os_icon]
@@ -135,6 +136,15 @@ modified = ''
 staged = ''
 deleted = ''
 typechanged = ''
+
+# Shell 只设置其中一个标记。未激活时两者都不设置，图标和空格一起隐藏
+[env_var.py_uv]
+variable = 'STARSHIP_PY_UV'
+format = '[](bold green) '
+
+[env_var.py_other]
+variable = 'STARSHIP_PY_OTHER'
+format = '[](gray) '
 
 [fill]
 symbol = ' '
